@@ -92,6 +92,7 @@ const Hub = {
     this.endGame();
     this.env = env;
     this.result = null; this.paused = false; this.showHelp = false;
+    if (!def.song) Music.stop();
     try {
       this.game = def.create(env);
     } catch (e) {
@@ -102,7 +103,7 @@ const Hub = {
     }
     this.screen = 'game';
     this.fade = 1;
-    if (def.song) Music.play(def.song); else Music.stop();
+    if (def.song) Music.play(def.song);
   },
   endGame() {
     if (this.game && this.game.destroy) { try { this.game.destroy(); } catch (e) { console.error(e); } }
