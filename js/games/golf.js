@@ -970,7 +970,7 @@
       { key: 'items', label: 'Item boxes', values: ['On', 'Off'] },
       { key: 'guide', label: 'Putt guide', values: ['Long', 'Short'] },
     ],
-    help: [['LS', 'Rotate aim (RS points directly)'], ['L1', 'Change club (R1 next)'], ['A', 'Hold to charge, release to swing (top = PERFECT)'], ['Y', 'Re-aim at the cup'], ['LS', 'In flight: curve the ball'], ['B', 'In flight: drop the ball dead'], ['X', 'Use item']],
+    help: [['LS', 'Rotate aim (RS points directly)'], ['L1', 'Change club (R1 next)'], ['A', 'Hold, release to swing (top = PERFECT)'], ['Y', 'Re-aim at the cup'], ['LS', 'In flight: curve the ball'], ['B', 'In flight: drop the ball dead'], ['X', 'Use item']],
     song: SONG,
     icon(g, w, h, t) {
       g.fillStyle = '#3f8a3a'; g.fillRect(0, 0, w, h);

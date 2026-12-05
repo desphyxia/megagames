@@ -14,6 +14,24 @@ const HUB_SONG = {
   ],
 };
 
+// What a game holds as a player's controller. It forwards to the real device,
+// so the hub can hand a player to another controller mid-game (swap, reconnect)
+// even though games keep a reference to it.
+class SlotPad {
+  constructor(dev) { this.dev = dev; }
+  get ctl() { return this.dev.ctl; }
+  get navEdge() { return this.dev.navEdge; }
+  get name() { return this.dev.name; }
+  get type() { return this.dev.type; }
+  get index() { return this.dev.index; }
+  get connected() { return this.dev.connected; }
+  get anyPressed() { return this.dev.anyPressed; }
+  get lastUsed() { return this.dev.lastUsed; }
+  rumble(s, w, ms) { this.dev.rumble(s, w, ms); }
+}
+// A name that tells two identical controllers apart
+function devLabel(d) { return d.type === 'gp' ? `${d.name} ${d.index + 1}` : d.name; }
+
 const Hub = {
   screen: 'title', // title | carousel | setup | settings | game
   slots: [null, null], // joined players: { dev }
@@ -34,7 +52,7 @@ const Hub = {
     this.lastJoin = this.t;
     Sound.select();
     dev.rumble(0.4, 0.4, 120);
-    this.say(`P${free + 1} joined (${dev.name})`);
+    this.say(`P${free + 1} joined (${devLabel(dev)})`);
     return true;
   },
   leave(i) {
@@ -44,6 +62,18 @@ const Hub = {
     this.say(`P${i + 1} left`);
   },
   say(msg) { this.toast = { msg, t: 2.2 }; },
+  // Swap which controller drives P1 and P2 (also during a game)
+  canSwap() { return !!(this.slots[0] && this.slots[1]); },
+  swapControllers() {
+    if (!this.canSwap()) return;
+    const a = this.slots[0].dev;
+    this.slots[0].dev = this.slots[1].dev; this.slots[1].dev = a;
+    if (this.env) for (const p of this.env.players) if (p.pad) p.pad.dev = this.slots[p.index].dev;
+    this.slots[0].dev.rumble(0.5, 0.5, 140);
+    this.slots[1].dev.rumble(0.3, 0.3, 300);
+    Sound.select();
+    this.say(`P1: ${devLabel(this.slots[0].dev)}   ·   P2: ${devLabel(this.slots[1].dev)}`);
+  },
 
   // Devices that may drive the menus: joined ones, or anything if nobody joined
   menuDevices() {
@@ -79,9 +109,10 @@ const Hub = {
       const d = this.menuDevices().sort((a, b) => b.lastUsed - a.lastUsed)[0];
       if (d) this.slots[0] = { dev: d };
     }
-    const players = this.humans().map((s, i) => ({
-      dev: s.dev, index: this.slots.indexOf(s), color: P_COLORS[this.slots.indexOf(s)], name: 'P' + (this.slots.indexOf(s) + 1), human: true,
-    }));
+    const players = this.humans().map((s) => {
+      const i = this.slots.indexOf(s), pad = new SlotPad(s.dev);
+      return { dev: pad, pad, index: i, color: P_COLORS[i], name: 'P' + (i + 1), human: true };
+    });
     const env = {
       players, humans: players.length, opts: Object.assign({}, this.opts),
       rumble: (i, s, w, ms) => { const p = players[i]; if (p && p.dev) p.dev.rumble(s, w || s, ms || 150); },
@@ -156,7 +187,7 @@ const Hub = {
         if (i >= 0) {
           const old = this.slots[i].dev;
           this.slots[i].dev = d;
-          if (this.env) for (const p of this.env.players) if (p.dev === old) p.dev = d;
+          if (this.env) for (const p of this.env.players) if (p.pad && p.pad.dev === old) p.pad.dev = d;
           this.say(`P${i + 1} reconnected`);
         }
       }
@@ -191,29 +222,56 @@ const Hub = {
   },
   updCarousel() {
     this.joinLeaveInput();
-    const n = GAMES.length, cols = 3;
+    const n = GAMES.length, cols = this.gridCols(), last = Math.floor((n - 1) / cols) * cols;
     if (this.nav('LEFT')) { this.sel = (this.sel + n - 1) % n; Sound.blip(); }
     if (this.nav('RIGHT')) { this.sel = (this.sel + 1) % n; Sound.blip(); }
-    if (this.nav('UP')) { this.sel = (this.sel - cols + n) % n; Sound.blip(); }
-    if (this.nav('DOWN')) { this.sel = (this.sel + cols) % n; Sound.blip(); }
+    if (this.nav('UP')) {
+      const c = this.sel % cols;
+      if (this.sel >= cols) this.sel -= cols;
+      else this.sel = last + c < n ? last + c : last - cols + c; // wrap to the bottom of this column
+      Sound.blip();
+    }
+    if (this.nav('DOWN')) {
+      const c = this.sel % cols;
+      if (this.sel + cols < n) this.sel += cols;
+      else if (this.sel < last) this.sel = n - 1; // the short last row
+      else this.sel = c;
+      Sound.blip();
+    }
     if (this.pressed('A')) {
       const def = GAMES[this.sel];
       this.opts = this.loadOpts(def);
-      this.setupSel = this.visibleOptions(def).length; // start on "Play"
+      this.setupSel = this.setupRows(def).play; // start on "Play"
       this.screen = 'setup';
       Sound.select();
     } else if (this.pressed('Y')) { this.screen = 'settings'; this.settingsSel = 0; Sound.select(); }
     else if (this.pressed('B')) { this.screen = 'title'; Sound.back(); }
   },
+  // Largest font size (down to 12) at which a line fits in maxW; remembered per string
+  fitSize(g, str, size, maxW) {
+    const c = this._fit || (this._fit = new Map()), k = size + '|' + maxW + '|' + str;
+    let v = c.get(k);
+    if (v === undefined) {
+      for (v = size; v > 12; v--) { g.font = `bold ${v}px ${BODY_FONT}`; if (g.measureText(str).width <= maxW) break; }
+      c.set(k, v);
+    }
+    return v;
+  },
+  gridCols() { return GAMES.length > 9 ? 4 : 3; },
+  // Setup rows: the options, then "Controllers" (with two players), then PLAY
+  setupRows(def) { const ops = this.visibleOptions(def); return { ops, swap: this.canSwap() ? ops.length : -1, play: ops.length + (this.canSwap() ? 1 : 0) }; },
   updSetup() {
     this.joinLeaveInput();
-    const def = GAMES[this.sel], ops = this.visibleOptions(def);
-    const rows = ops.length + 1;
+    const def = GAMES[this.sel], R = this.setupRows(def), ops = R.ops;
+    const rows = R.play + 1;
     this.setupSel = Math.min(this.setupSel, rows - 1);
     if (this.nav('UP')) { this.setupSel = (this.setupSel + rows - 1) % rows; Sound.blip(); }
     if (this.nav('DOWN')) { this.setupSel = (this.setupSel + 1) % rows; Sound.blip(); }
     const op = ops[this.setupSel];
-    if (op) {
+    if (this.setupSel === R.swap) {
+      if (this.nav('LEFT') || this.nav('RIGHT') || this.pressed('A')) this.swapControllers();
+      else if (this.pressed('START')) { this.startGame(def); return; }
+    } else if (op) {
       const i = op.values.indexOf(this.opts[op.key]);
       if (this.nav('LEFT')) { this.opts[op.key] = op.values[(i + op.values.length - 1) % op.values.length]; Sound.blip(true); }
       if (this.nav('RIGHT') || this.pressed('A')) { this.opts[op.key] = op.values[(i + 1) % op.values.length]; Sound.blip(true); }
@@ -237,6 +295,7 @@ const Hub = {
     }
     if (this.pressed('B') || this.pressed('Y')) { this.screen = 'carousel'; Sound.back(); }
   },
+  pauseItems() { return this.canSwap() ? ['Resume', 'Restart', 'Controls', 'Swap controllers', 'Quit to games'] : ['Resume', 'Restart', 'Controls', 'Quit to games']; },
   updGame(dt) {
     const devs = this.humans().map((s) => s.dev);
     const any = (b) => devs.some((d) => d.ctl.pressed[b]);
@@ -258,15 +317,17 @@ const Hub = {
     }
     if (this.paused) {
       if (this.showHelp) { if (any('A') || any('B') || any('START')) { this.showHelp = false; Sound.back(); } return; }
-      const rows = 4;
+      const items = this.pauseItems(), rows = items.length;
       if (devs.some((d) => d.navEdge.UP)) { this.pauseSel = (this.pauseSel + rows - 1) % rows; Sound.blip(); }
       if (devs.some((d) => d.navEdge.DOWN)) { this.pauseSel = (this.pauseSel + 1) % rows; Sound.blip(); }
       if (any('START') || any('B')) { this.setPaused(false); return; }
       if (any('A')) {
         Sound.select();
-        if (this.pauseSel === 0) this.setPaused(false);
-        else if (this.pauseSel === 1) this.startGame(this.current);
-        else if (this.pauseSel === 2) this.showHelp = true;
+        const it = items[this.pauseSel];
+        if (it === 'Resume') this.setPaused(false);
+        else if (it === 'Restart') this.startGame(this.current);
+        else if (it === 'Controls') this.showHelp = true;
+        else if (it === 'Swap controllers') this.swapControllers();
         else this.quitGame();
       }
       return;
@@ -351,7 +412,7 @@ const Hub = {
     text(g, 'MEGA', 0, -50, 120, '#ffe25c', 'center', { head: true, lw: 14, stroke: '#3b0060' });
     text(g, 'GAMES', 0, 70, 120, '#ff3fa4', 'center', { head: true, lw: 14, stroke: '#3b0060' });
     g.restore();
-    text(g, '9 ambitious couch games for two', W / 2, 330, 30, '#fff', 'center');
+    text(g, GAMES.length + ' ambitious couch games for two', W / 2, 330, 30, '#fff', 'center');
     const blink = Math.floor(t * 2) % 2 === 0;
     if (blink) {
       padGlyph(g, 'A', W / 2 - 190, 520, 22);
@@ -394,8 +455,9 @@ const Hub = {
   },
   drawCarousel(g) {
     text(g, 'CHOOSE A GAME', W / 2, 50, 44, '#ffe25c', 'center', { head: true, lw: 8, stroke: '#3b0060' });
-    const cols = 3, tw = 330, th = 158, gx = 30, gy = 22;
-    const x0 = (W - (cols * tw + (cols - 1) * gx)) / 2, y0 = 96;
+    const cols = this.gridCols(), big = cols === 3;
+    const tw = big ? 330 : 276, th = big ? 158 : 156, gx = big ? 30 : 22, gy = big ? 22 : 20;
+    const x0 = (W - (cols * tw + (cols - 1) * gx)) / 2, y0 = big ? 96 : 100;
     GAMES.forEach((def, i) => {
       const cx = i % cols, cy = Math.floor(i / cols);
       const sel = i === this.sel;
@@ -410,8 +472,19 @@ const Hub = {
       }
       this.drawTile(g, def, tw, th, sel);
       g.fillStyle = 'rgba(0,0,0,0.55)'; g.fillRect(3, th - 44, tw - 6, 41);
-      text(g, def.title, 14, th - 23, 24, '#fff', 'left', { head: true });
-      text(g, def.players || '1-2P', tw - 12, th - 23, 18, def.accent || '#ffe25c', 'right');
+      // long titles get a smaller font so they never run into the player count
+      const fsz = def._tfs || (def._tfs = {});
+      const pl = def.players || '1-2P', pf = big ? 18 : 16;
+      let tf = fsz[tw];
+      if (!tf) {
+        g.font = `bold ${pf}px ${BODY_FONT}`;
+        const room = tw - 38 - g.measureText(pl).width;
+        tf = 24;
+        for (; tf > 13; tf--) { g.font = `bold ${tf}px ${HEAD_FONT}`; if (g.measureText(def.title).width <= room) break; }
+        fsz[tw] = tf;
+      }
+      text(g, def.title, 14, th - 23, tf, '#fff', 'left', { head: true });
+      text(g, pl, tw - 12, th - 23, pf, def.accent || '#ffe25c', 'right');
       g.restore();
     });
     const def = GAMES[this.sel];
@@ -437,12 +510,18 @@ const Hub = {
       fs--;
     }
     lines.forEach((l, i) => text(g, l, 520, 150 + fs * 0.7 + i * fs * 1.36, fs, '#eee'));
-    const ops = this.visibleOptions(def);
-    const x = 60, rw = 560;
-    const step = Math.min(48, Math.floor((660 - 340 - 62) / Math.max(1, ops.length)));
+    const R = this.setupRows(def), ops = R.ops;
+    const x = 60, rw = 560, area = 660 - 340 - 62, nrows = Math.max(1, R.play);
+    // rows stay readable on a TV: past ~6 rows the list scrolls instead of shrinking
+    const step = Math.max(40, Math.min(48, Math.floor(area / nrows)));
+    const vis = Math.min(nrows, Math.floor(area / step));
+    const first = clamp(Math.min(this.setupSel, nrows - 1) - (vis >> 1), 0, nrows - vis);
     const rh = step - 6, fz = Math.min(22, rh * 0.62);
     let ry = 340;
+    if (first > 0) text(g, '▲', x + rw / 2, 330, 14, '#ffe25c', 'center');
+    if (first + vis < nrows) text(g, '▼', x + rw / 2, 340 + vis * step - 3, 14, '#ffe25c', 'center');
     ops.forEach((op, i) => {
+      if (i < first || i >= first + vis) return;
       const sel = i === this.setupSel;
       panel(g, x, ry, rw, rh, sel ? 'rgba(255,63,164,0.45)' : 'rgba(8,10,24,0.7)', sel ? '#fff' : false);
       text(g, op.label, x + 18, ry + rh / 2, fz, '#fff');
@@ -451,8 +530,16 @@ const Hub = {
       text(g, (sel ? '◀ ' : '') + lab + (sel ? ' ▶' : ''), x + rw - 18, ry + rh / 2, fz, sel ? '#ffe25c' : '#9ff', 'right');
       ry += step;
     });
-    const sel = this.setupSel === ops.length;
-    ry += 6;
+    if (R.swap >= 0 && R.swap >= first && R.swap < first + vis) { // who holds which controller
+      const sel = this.setupSel === R.swap;
+      panel(g, x, ry, rw, rh, sel ? 'rgba(255,63,164,0.45)' : 'rgba(8,10,24,0.7)', sel ? '#fff' : false);
+      text(g, 'Controllers', x + 18, ry + rh / 2, fz, '#fff');
+      const lab = sel ? '✕ swap P1 ⇄ P2' : 'P1 ⇄ P2';
+      text(g, lab, x + rw - 18, ry + rh / 2, fz, sel ? '#ffe25c' : '#9ff', 'right');
+      ry += step;
+    }
+    const sel = this.setupSel === R.play;
+    ry = 340 + vis * step + 6;
     panel(g, x, ry, rw, 56, sel ? '#ff3fa4' : 'rgba(8,10,24,0.7)', sel ? '#fff' : false);
     text(g, 'PLAY', x + rw / 2, ry + 28, 32, '#fff', 'center', { head: true });
     // controls
@@ -462,7 +549,7 @@ const Hub = {
     for (const [b, what] of def.help || []) {
       if (['A', 'B', 'X', 'Y'].includes(b)) padGlyph(g, b, 696, hy, 13);
       else text(g, BTN_LABEL[b] || b, 680, hy, 16, '#9ff');
-      text(g, what, 800, hy, 19, '#fff');
+      text(g, what, 800, hy, this.fitSize(g, what, 19, 405), '#fff');
       hy += 29;
       if (hy > 630) break;
     }
@@ -489,7 +576,7 @@ const Hub = {
       const s = this.slots[i], x = i === 0 ? 20 : W - 220, y = 14;
       panel(g, x, y, 200, 40, s ? 'rgba(8,10,24,0.85)' : 'rgba(8,10,24,0.5)', s ? P_COLORS[i] : false);
       text(g, `P${i + 1}`, x + 14, y + 20, 22, P_COLORS[i], 'left', { head: true });
-      text(g, s ? s.dev.name : 'press ✕', x + 56, y + 20, 16, s ? '#fff' : '#999');
+      text(g, s ? devLabel(s.dev) : 'press ✕', x + 56, y + 20, 16, s ? '#fff' : '#999');
     }
   },
   drawPause(g) {
@@ -498,22 +585,25 @@ const Hub = {
     if (this.showHelp) {
       panel(g, 290, 110, 700, 500);
       text(g, def.title + ' — controls', W / 2, 150, 30, '#ffe25c', 'center', { head: true });
+      const hl = def.help || [], hs = Math.min(34, Math.floor(370 / Math.max(1, hl.length)));
       let y = 200;
-      for (const [b, what] of def.help || []) {
+      for (const [b, what] of hl) {
         if (['A', 'B', 'X', 'Y'].includes(b)) padGlyph(g, b, 350, y, 14);
         else text(g, BTN_LABEL[b] || b, 330, y, 18, '#9ff');
-        text(g, what, 460, y, 22, '#fff');
-        y += 34;
+        text(g, what, 460, y, this.fitSize(g, what, Math.min(22, hs * 0.68), 510), '#fff');
+        y += hs;
       }
       text(g, 'press ✕ to go back', W / 2, 585, 18, '#aaa', 'center');
       return;
     }
-    text(g, 'PAUSED', W / 2, 200, 70, '#fff', 'center', { head: true, lw: 10 });
-    ['Resume', 'Restart', 'Controls', 'Quit to games'].forEach((s, i) => {
-      const sel = i === this.pauseSel, y = 290 + i * 70;
+    const items = this.pauseItems(), y0 = items.length > 4 ? 250 : 290;
+    text(g, 'PAUSED', W / 2, y0 - 90, 70, '#fff', 'center', { head: true, lw: 10 });
+    items.forEach((s, i) => {
+      const sel = i === this.pauseSel, y = y0 + i * 70;
       panel(g, W / 2 - 200, y, 400, 56, sel ? '#ff3fa4' : 'rgba(8,10,24,0.85)', sel ? '#fff' : false);
       text(g, s, W / 2, y + 28, 28, '#fff', 'center', { head: true });
     });
+    if (this.canSwap()) text(g, `P1: ${devLabel(this.slots[0].dev)}     P2: ${devLabel(this.slots[1].dev)}`, W / 2, 660, 20, '#cbb8ff', 'center');
   },
   drawResult(g) {
     const r = this.result, a = clamp(r.t * 2, 0, 1);

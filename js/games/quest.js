@@ -1177,7 +1177,7 @@
       { key: 'mode', label: 'Mode', values: ['Adventure', 'Coin Battle'], when: (n) => n >= 2 },
       { key: 'start', label: 'Adventure', values: ['Continue', 'New game'], when: (n, o) => n < 2 || o.mode === 'Adventure' },
     ],
-    help: [['LS', 'Move / duck'], ['A', 'Jump (hold for higher); with Leaf: flutter / fly when P is full'], ['X', 'Run (hold) · fire / frost / tail attack'], ['R1', 'Run'], ['Y', 'Drop reserve item  ·  on the map: item menu'], ['LS', 'Run on a shell while holding run: carry it']],
+    help: [['LS', 'Move / duck'], ['A', 'Jump (hold = higher) · Leaf: flutter, fly at full P'], ['X', 'Run (hold) · fire / frost / tail attack'], ['R1', 'Run'], ['Y', 'Drop reserve item  ·  on the map: item menu'], ['LS', 'Run on a shell while holding run: carry it']],
     icon(g, w, h, t) {
       g.fillStyle = '#7ec8ff'; g.fillRect(0, 0, w, h);
       g.fillStyle = '#50b048'; g.beginPath(); g.ellipse(w * 0.75, h, 90, 70, 0, Math.PI, TAU); g.fill();

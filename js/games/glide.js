@@ -1227,7 +1227,7 @@
       { key: 'auto', label: 'Auto-thrust', values: ['Off', 'On'] },
       { key: 'mirror', label: 'Mirror tracks', values: ['Off', 'On'] },
     ],
-    help: [['LS', 'Steer'], ['A', 'Thrust'], ['L2', 'Left airbrake (R2 right, both = brake)'], ['L1', 'Side-shift left (R1 right)'], ['X', 'Fire weapon'], ['B', 'Absorb weapon into energy'], ['Y', 'In the air: barrel roll (boost on landing) · on the ground: Overdrive']],
+    help: [['LS', 'Steer'], ['A', 'Thrust'], ['L2', 'Left airbrake (R2 right, both = brake)'], ['L1', 'Side-shift left (R1 right)'], ['X', 'Fire weapon'], ['B', 'Absorb weapon into energy'], ['Y', 'Air: barrel roll (boost) · ground: Overdrive']],
     song: SONG,
     icon(g, w, h, t) {
       const sk = g.createLinearGradient(0, 0, 0, h * 0.45); sk.addColorStop(0, '#06021a'); sk.addColorStop(1, '#8a2a8a');
