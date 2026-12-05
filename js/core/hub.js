@@ -497,11 +497,14 @@ const Hub = {
     g.globalAlpha = a;
     const col = r.color || '#ffe25c';
     const s = 1 + Math.max(0, 0.4 - r.t) * 2;
-    g.save(); g.translate(W / 2, 170); g.scale(s, s);
-    text(g, r.title || 'GAME OVER', 0, 0, 80, col, 'center', { head: true, lw: 12 });
+    const lines = r.lines || [], many = lines.length > 4;
+    const ts = Math.min(80, 1150 / Math.max(1, (r.title || 'GAME OVER').length * 0.62));
+    g.save(); g.translate(W / 2, many ? 110 : 170); g.scale(s, s);
+    text(g, r.title || 'GAME OVER', 0, 0, ts, col, 'center', { head: true, lw: 12 });
     g.restore();
-    let y = 260;
-    for (const l of r.lines || []) { text(g, l, W / 2, y, 28, '#fff', 'center'); y += 40; }
+    const step = many ? Math.min(40, 250 / lines.length) : 40;
+    let y = many ? 190 : 260;
+    for (const l of lines) { text(g, l, W / 2, y, Math.min(28, step * 0.72), '#fff', 'center'); y += step; }
     if (r.t > 0.8) {
       ['Play again', 'Change settings', 'Back to games'].forEach((s2, i) => {
         const sel = i === this.resultSel, yy = 450 + i * 66;
