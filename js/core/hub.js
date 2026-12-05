@@ -406,26 +406,34 @@ const Hub = {
     const def = GAMES[this.sel];
     g.save(); g.translate(60, 70); this.drawTile(g, def, 420, 236, false); g.restore();
     text(g, def.title, 520, 100, 54, '#ffe25c', 'left', { head: true, lw: 8, stroke: '#3b0060' });
-    // description, wrapped
-    g.font = `bold 22px ${BODY_FONT}`;
+    // description, wrapped; the font shrinks until it fits above the options
     const words = (def.desc || '').split(' ');
-    let line = '', y = 160;
-    for (const w of words) {
-      const test = line ? line + ' ' + w : w;
-      if (g.measureText(test).width > 700) { text(g, line, 520, y, 22, '#eee'); line = w; y += 30; } else line = test;
+    let fs = 22, lines;
+    for (;;) {
+      g.font = `bold ${fs}px ${BODY_FONT}`;
+      lines = []; let line = '';
+      for (const w of words) {
+        const test = line ? line + ' ' + w : w;
+        if (g.measureText(test).width > 700 && line) { lines.push(line); line = w; } else line = test;
+      }
+      if (line) lines.push(line);
+      if (lines.length * fs * 1.36 <= 175 || fs <= 15) break;
+      fs--;
     }
-    if (line) text(g, line, 520, y, 22, '#eee');
+    lines.forEach((l, i) => text(g, l, 520, 150 + fs * 0.7 + i * fs * 1.36, fs, '#eee'));
     const ops = this.visibleOptions(def);
     const x = 60, rw = 560;
+    const step = Math.min(48, Math.floor((660 - 340 - 62) / Math.max(1, ops.length)));
+    const rh = step - 6, fz = Math.min(22, rh * 0.62);
     let ry = 340;
     ops.forEach((op, i) => {
       const sel = i === this.setupSel;
-      panel(g, x, ry, rw, 42, sel ? 'rgba(255,63,164,0.45)' : 'rgba(8,10,24,0.7)', sel ? '#fff' : false);
-      text(g, op.label, x + 18, ry + 21, 22, '#fff');
+      panel(g, x, ry, rw, rh, sel ? 'rgba(255,63,164,0.45)' : 'rgba(8,10,24,0.7)', sel ? '#fff' : false);
+      text(g, op.label, x + 18, ry + rh / 2, fz, '#fff');
       const v = this.opts[op.key];
       const lab = op.labels ? op.labels[op.values.indexOf(v)] : String(v);
-      text(g, (sel ? '◀ ' : '') + lab + (sel ? ' ▶' : ''), x + rw - 18, ry + 21, 22, sel ? '#ffe25c' : '#9ff', 'right');
-      ry += 48;
+      text(g, (sel ? '◀ ' : '') + lab + (sel ? ' ▶' : ''), x + rw - 18, ry + rh / 2, fz, sel ? '#ffe25c' : '#9ff', 'right');
+      ry += step;
     });
     const sel = this.setupSel === ops.length;
     ry += 6;
