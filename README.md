@@ -75,7 +75,7 @@ On the TV:
 - The **Home** button pauses the game too.
 - If a controller goes to sleep or disconnects, the game pauses and the player's slot is kept until the controller is back.
 
-**Updating:** the app is rebuilt automatically when the games change on `main`. Repeat step 4 to install the new version over the old one.
+**Updating:** the app is rebuilt and published automatically when the games change on the repo's default branch. Repeat step 4 to install the new version over the old one.
 
 **If "App not installed" appears**, the app on the TV was signed with a different key. Uninstall MegaGames from the TV (Settings → Apps), then install again.
 
