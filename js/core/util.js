@@ -170,6 +170,7 @@ function padGlyph(g, btn, x, y, r) {
   else if (btn === 'X') g.rect(x - s * 0.85, y - s * 0.85, s * 1.7, s * 1.7);
   else if (btn === 'Y') { g.moveTo(x, y - s); g.lineTo(x + s, y + s * 0.75); g.lineTo(x - s, y + s * 0.75); g.closePath(); }
   g.stroke();
+  if (!col) text(g, BTN_LABEL[btn] || btn, x, y + 1, r * 0.8, '#fff', 'center', { head: true, outline: false });
   g.restore();
 }
 
