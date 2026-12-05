@@ -409,16 +409,28 @@
     layout() {
       const n = this.boards.length;
       const humans = this.boards.filter((b) => b.ctrl.human), cpus = this.boards.filter((b) => !b.ctrl.human);
+      const VIS = ROWS - HIDDEN;
+      // small boards centred in [L, R] around height cy, shrunk to fit
+      const row = (list, L, R, maxCs, cy) => {
+        const k = list.length; if (!k) return;
+        const extra = (cs) => 52 + cs * 1.3, gap = 18; // garbage meter, next piece, spacing
+        let cs = maxCs;
+        while (cs > 8 && k * (cs * COLS + extra(cs)) + (k - 1) * gap > R - L) cs--;
+        const gw = cs * COLS + extra(cs), tot = k * gw + (k - 1) * gap;
+        list.forEach((b, i) => { b.cs = cs; b.ox = Math.round((L + R - tot) / 2 + 14 + i * (gw + gap)); b.oy = Math.round(cy - cs * VIS / 2 + 10); b.big = false; });
+      };
       if (n <= 2) {
         this.boards.forEach((b, i) => { b.cs = 29; b.ox = i === 0 ? 210 : 770; b.oy = 60; b.big = true; });
       } else if (humans.length === 2) {
-        humans[0].cs = 26; humans[0].ox = 100; humans[0].oy = 90; humans[0].big = true;
-        humans[1].cs = 26; humans[1].ox = 920; humans[1].oy = 90; humans[1].big = true;
-        cpus.forEach((b, i) => { b.cs = 17; b.ox = 450 + i * 210; b.oy = 200; b.big = false; });
+        // players at the sides (hold on the left, next on the right), CPUs in the middle
+        const cs = cpus.length > 1 ? 24 : 26;
+        humans[0].cs = cs; humans[0].ox = 100; humans[0].oy = 90; humans[0].big = true;
+        humans[1].cs = cs; humans[1].ox = W - 100 - cs * COLS - 40; humans[1].oy = 90; humans[1].big = true;
+        row(cpus, 100 + cs * COLS + 14 + 40 + cs * 1.8 + 10, humans[1].ox - 96, 17, 90 + cs * VIS / 2);
       } else {
         // one human, 2-3 CPUs
         humans[0].cs = 28; humans[0].ox = 120; humans[0].oy = 70; humans[0].big = true;
-        cpus.forEach((b, i) => { b.cs = 19; b.ox = 560 + i * 240; b.oy = 160; b.big = false; });
+        row(cpus, 120 + 28 * COLS + 14 + 40 + 28 * 1.8 + 10, W - 10, 19, 70 + 28 * VIS / 2);
       }
     }
     cycleTarget(b, init) {

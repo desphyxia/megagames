@@ -207,8 +207,40 @@ public class MainActivity extends Activity implements InputManager.InputDeviceLi
         }
     }
 
-    private void send(String js) {
+    // Controller changes are queued and sent to the page together, at most once
+    // per main-loop turn: two pads' stick events would otherwise each cost a
+    // separate call into the page and slow the games down.
+    private final StringBuilder pending = new StringBuilder();
+    private boolean flushQueued;
+    /** Latest stick value per pad and axis not yet sent (NaN: none). */
+    private final float[][] pendingAxes = new float[8][4];
+    { for (float[] a : pendingAxes) java.util.Arrays.fill(a, Float.NaN); }
+    private final Runnable flush = () -> {
+        flushQueued = false;
+        for (int p = 0; p < pendingAxes.length; p++) {
+            for (int i = 0; i < 4; i++) {
+                if (!Float.isNaN(pendingAxes[p][i])) {
+                    pending.append(call(p, 'a', i, pendingAxes[p][i]));
+                    pendingAxes[p][i] = Float.NaN;
+                }
+            }
+        }
+        if (pending.length() == 0) return;
+        String js = pending.toString();
+        pending.setLength(0);
         web.evaluateJavascript("if (window.megaPad) {" + js + "}", null);
+    };
+
+    private void send(String js) {
+        pending.append(js);
+        queueFlush();
+    }
+
+    private void queueFlush() {
+        if (!flushQueued) {
+            flushQueued = true;
+            main.post(flush);
+        }
     }
 
     private static String call(int pad, char kind, int index, float value) {
@@ -258,9 +290,11 @@ public class MainActivity extends Activity implements InputManager.InputDeviceLi
         };
         float[] was = lastAxes[p];
         StringBuilder js = new StringBuilder();
+        boolean moved = false;
         for (int i = 0; i < 4; i++) {
-            if (Math.abs(now[i] - was[i]) > 0.01f) js.append(call(p, 'a', i, now[i]));
+            if (Math.abs(now[i] - was[i]) > 0.01f) { pendingAxes[p][i] = now[i]; moved = true; }
         }
+        if (moved) queueFlush();
         // D-pad as a hat (PS4 on Android): -1/0/1 per direction.
         if (Math.round(now[4]) != Math.round(was[4])) {
             js.append(call(p, 'b', 14, now[4] < -0.5f ? 1 : 0)).append(call(p, 'b', 15, now[4] > 0.5f ? 1 : 0));

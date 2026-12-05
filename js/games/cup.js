@@ -8,6 +8,7 @@
   const L = 1700, WD = 620; // pitch size
   const GY0 = WD / 2 - 75, GY1 = WD / 2 + 75, BAR = 62; // goal mouth
   const TOP = 104, YS = 0.94; // screen projection
+  const PITCH_PAD = 100; // margin around the baked pitch image
   const SPEED = 150, SPRINT = 215;
 
   const TEAMS = [
@@ -586,6 +587,14 @@
         g.fillStyle = ['#e44', '#44e', '#ee4', '#4e4', '#e4e', '#fff'][i % 6]; g.fillRect(xx, y, 10, 10);
         g.fillStyle = '#f1c27d'; g.fillRect(xx + 2, y - 6, 6, 6);
       }
+      // the pitch itself is painted once (bakePitch) and scrolled
+      if (!this.pitchCv) this.pitchCv = this.bakePitch();
+      g.drawImage(this.pitchCv, Math.round(this.sx(-PITCH_PAD)), Math.round(this.shake.y));
+    }
+    bakePitch() {
+      const P = this.pitch, c = makeCanvas(L + PITCH_PAD * 2, H), g = c.getContext('2d');
+      const keep = [this.camX, this.shake.x, this.shake.y];
+      this.camX = -PITCH_PAD; this.shake.x = 0; this.shake.y = 0;
       const x0 = this.sx(0), x1 = this.sx(L), y0 = this.sy(0), y1 = this.sy(WD);
       for (let i = 0; i < 12; i++) { g.fillStyle = i % 2 ? P.col : P.col2; g.fillRect(this.sx(i * L / 12), y0, L / 12 + 1, y1 - y0); }
       if (this.opts.pitch === 'Ice') { g.fillStyle = 'rgba(255,255,255,0.25)'; for (let i = 0; i < 20; i++) g.fillRect(this.sx(i * 97 % L), y0 + (i * 53 % 500), 120, 2); }
@@ -601,8 +610,10 @@
       // walls
       g.fillStyle = '#c03040'; g.fillRect(x0 - 12, y0 - 26, x1 - x0 + 24, 22);
       const ads = ['MEGA GAMES', 'STREET CUP', 'FEVER COLA', 'SUPER SHOT', 'KICK IT!'];
-      for (let i = 0; i < 18; i++) { const ax = this.sx(i * 100 + 50); if (ax > -100 && ax < W + 100) text(g, ads[i % 5], ax, y0 - 15, 13, '#fff', 'center', { head: true, outline: false }); }
+      for (let i = 0; i < 18; i++) { const ax = this.sx(i * 100 + 50); text(g, ads[i % 5], ax, y0 - 15, 13, '#fff', 'center', { head: true, outline: false }); }
       g.fillStyle = 'rgba(255,255,255,0.15)'; g.fillRect(x0 - 12, y1, x1 - x0 + 24, 10);
+      [this.camX, this.shake.x, this.shake.y] = keep;
+      return c;
     }
     drawGoal(g, gx, front) {
       const d = gx === 0 ? -1 : 1, depth = 34;

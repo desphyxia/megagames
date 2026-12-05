@@ -8,6 +8,7 @@
 (function () {
   const L = 1600, WD = 640, CR = 150; // rink and corner radius
   const TOP = 104, YS = 0.9;
+  const RINK_PAD = 100; // margin around the baked rink image
   const GOAL_X = 120, GW = 46, GD = 34; // goal line distance, half-width of mouth, depth
   const BODY = {
     heavy: { spd: 175, acc: 420, mass: 1.6, shot: 1.15, size: 1.25, label: 'Heavy' },
@@ -587,6 +588,19 @@
         const y = 22 + (i % 5) * 15 + (this.state === 'goal' || this.state === 'fight' ? -Math.abs(Math.sin(this.stateT * 9 + i)) * 6 : 0);
         g.fillStyle = [this.teams[0].def.a, this.teams[1].def.a, '#888', '#aaa', '#666'][i % 5]; g.fillRect(xx, y, 9, 9);
       }
+      // the rink itself is painted once (bakeRink) and scrolled
+      if (!this.rinkCv) this.rinkCv = this.bakeRink();
+      g.drawImage(this.rinkCv, Math.round(this.sx(-RINK_PAD)), Math.round(this.shake.y));
+      // penalty boxes
+      for (const t of this.teams) {
+        const inBox = t.sk.filter((s) => s.boxT > 0);
+        if (inBox.length) text(g, `${t.def.short} PENALTY ${Math.ceil(inBox[0].boxT)}s`, this.sx(t.side === 0 ? L / 2 - 160 : L / 2 + 160), this.sy(-24), 14, t.def.a, 'center');
+      }
+    }
+    bakeRink() {
+      const c = makeCanvas(L + RINK_PAD * 2, H), g = c.getContext('2d');
+      const keep = [this.camX, this.shake.x, this.shake.y];
+      this.camX = -RINK_PAD; this.shake.x = 0; this.shake.y = 0;
       // boards
       g.fillStyle = '#f4f4f4'; this.rinkPath(g, -14); g.fill();
       g.fillStyle = '#c02030'; this.rinkPath(g, -6); g.fill();
@@ -615,12 +629,9 @@
       g.restore();
       // ads on the boards
       const ads = ['SLAPSHOT', 'MEGA GAMES', 'ICE COLD', 'ZAMBONI-ISH', 'HAT TRICK'];
-      for (let i = 0; i < 12; i++) { const ax = this.sx(220 + i * 110); if (ax > -100 && ax < W + 100) text(g, ads[i % 5], ax, this.sy(-10), 11, '#fff', 'center', { outline: false, head: true }); }
-      // penalty boxes
-      for (const t of this.teams) {
-        const inBox = t.sk.filter((s) => s.boxT > 0);
-        if (inBox.length) text(g, `${t.def.short} PENALTY ${Math.ceil(inBox[0].boxT)}s`, this.sx(t.side === 0 ? L / 2 - 160 : L / 2 + 160), this.sy(-24), 14, t.def.a, 'center');
-      }
+      for (let i = 0; i < 12; i++) { const ax = this.sx(220 + i * 110); text(g, ads[i % 5], ax, this.sy(-10), 11, '#2050c0', 'center', { outline: false, head: true }); }
+      [this.camX, this.shake.x, this.shake.y] = keep;
+      return c;
     }
     drawNet(g, gx, dir, front) {
       const xa = this.sx(gx), xb = this.sx(gx - dir * GD);

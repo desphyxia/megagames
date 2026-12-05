@@ -81,6 +81,8 @@
     return out;
   }
 
+  const COG_SPRITES = {};
+
   class Track {
     constructor(def) {
       this.def = def; this.th = def.th; this.w = def.w;
@@ -174,6 +176,77 @@
       // minimap
       const s = 170 / Math.max(this.bx1 - this.bx0, this.by1 - this.by0);
       this.mm = { s, w: (this.bx1 - this.bx0) * s, h: (this.by1 - this.by0) * s };
+      { const cv = this.mm.cv = makeCanvas(Math.ceil(this.mm.w), Math.ceil(this.mm.h)), g = cv.getContext('2d');
+        g.scale(s, s); g.translate(-this.bx0, -this.by0); g.lineJoin = 'round';
+        g.strokeStyle = 'rgba(255,255,255,0.8)'; g.lineWidth = 40; g.stroke(this.path);
+        for (const ct of this.cuts) { g.strokeStyle = 'rgba(255,220,150,0.6)'; g.lineWidth = 28; g.stroke(ct.path); } }
+      this.bake();
+    }
+    // The ground, road and fixed track features are painted once into 512px
+    // tiles, so a frame copies a few images instead of stroking the whole track
+    // (which is far too slow on a TV). Tiles exist only where there is road.
+    bake() {
+      const TS = this.TS = 512;
+      this.tiles = new Map();
+      const need = new Set();
+      const mark = (x, y, m) => {
+        for (let tx = Math.floor((x - m) / TS); tx <= Math.floor((x + m) / TS); tx++)
+          for (let ty = Math.floor((y - m) / TS); ty <= Math.floor((y + m) / TS); ty++) need.add(tx + ',' + ty);
+      };
+      for (const p of this.c) mark(p[0], p[1], this.w / 2 + 40);
+      for (const ct of this.cuts) for (const p of ct.pts) mark(p[0], p[1], ct.w / 2 + 30);
+      for (const p of this.pits) mark(p.x, p.y, p.r + 14);
+      for (const m of this.muds) mark(m.x, m.y, m.r + 4);
+      for (const ic of this.ices) mark(ic.x, ic.y, ic.r + 4);
+      for (const key of need) {
+        const [tx, ty] = key.split(',').map(Number);
+        const cv = makeCanvas(TS + 4, TS + 4), g = cv.getContext('2d');
+        g.translate(-tx * TS + 2, -ty * TS + 2);
+        g.fillStyle = g.createPattern(this.patCanvas, 'repeat');
+        g.fillRect(tx * TS - 2, ty * TS - 2, TS + 4, TS + 4);
+        this.drawStatic(g);
+        this.tiles.set(key, cv);
+      }
+    }
+    drawTiles(g, x0, y0, x1, y1) {
+      const TS = this.TS;
+      for (let tx = Math.floor(x0 / TS); tx <= Math.floor(x1 / TS); tx++)
+        for (let ty = Math.floor(y0 / TS); ty <= Math.floor(y1 / TS); ty++) {
+          const cv = this.tiles.get(tx + ',' + ty);
+          // 1px overlap hides seams between tiles when scaled
+          if (cv) g.drawImage(cv, 1, 1, TS + 2, TS + 2, tx * TS - 1, ty * TS - 1, TS + 2, TS + 2);
+        }
+    }
+    drawStatic(g) {
+      const T = this, th = this.th;
+      for (const p of T.pits) {
+        g.fillStyle = th.pitRim; g.beginPath(); g.arc(p.x, p.y, p.r + 10, 0, TAU); g.fill();
+        g.fillStyle = th.pit; g.beginPath(); g.arc(p.x, p.y, p.r, 0, TAU); g.fill();
+      }
+      g.lineJoin = 'round'; g.lineCap = 'round';
+      for (const ct of T.cuts) {
+        g.strokeStyle = shade(th.dirt, -0.3); g.lineWidth = ct.w + 14; g.stroke(ct.path);
+        g.strokeStyle = th.dirt; g.lineWidth = ct.w; g.stroke(ct.path);
+      }
+      g.lineWidth = T.w + 26; g.strokeStyle = th.curb[0]; g.stroke(T.path);
+      g.setLineDash([34, 34]); g.strokeStyle = th.curb[1]; g.stroke(T.path); g.setLineDash([]);
+      g.lineWidth = T.w; g.strokeStyle = th.road; g.stroke(T.path);
+      if (th.planks) { g.setLineDash([4, 20]); g.lineWidth = T.w - 10; g.strokeStyle = 'rgba(0,0,0,0.15)'; g.stroke(T.path); g.setLineDash([]); }
+      g.lineWidth = 4; g.setLineDash([26, 26]); g.strokeStyle = 'rgba(255,255,255,0.35)'; g.stroke(T.path); g.setLineDash([]);
+      g.lineCap = 'butt';
+      { const [sx, sy] = T.c[0], [tx, ty] = T.tan[0];
+        g.save(); g.translate(sx, sy); g.rotate(Math.atan2(ty, tx));
+        for (let k = 0; k < 10; k++) for (let m = 0; m < 2; m++) { g.fillStyle = (k + m) % 2 ? '#fff' : '#111'; g.fillRect(-12 + m * 12, -T.w / 2 + k * T.w / 10, 12, T.w / 10); }
+        g.restore(); }
+      const rectDraw = (r, fn) => { g.save(); g.translate(r.x, r.y); g.rotate(Math.atan2(r.ty, r.tx)); fn(r); g.restore(); };
+      for (const ic of T.ices) { g.fillStyle = 'rgba(200,240,255,0.45)'; g.beginPath(); g.arc(ic.x, ic.y, ic.r * 0.8, 0, TAU); g.fill(); }
+      for (const gp of T.gaps) rectDraw(gp, (r) => { g.fillStyle = th.pit; g.fillRect(-r.d / 2, -r.w / 2, r.d, r.w); g.fillStyle = th.pitRim; g.fillRect(-r.d / 2, -r.w / 2, 6, r.w); g.fillRect(r.d / 2 - 6, -r.w / 2, 6, r.w); });
+      for (const rp of T.ramps) rectDraw(rp, (r) => {
+        const gr = g.createLinearGradient(-r.d / 2, 0, r.d / 2, 0); gr.addColorStop(0, '#8a5a2a'); gr.addColorStop(1, '#e0b070');
+        g.fillStyle = gr; g.fillRect(-r.d / 2, -r.w / 2, r.d, r.w);
+        g.fillStyle = '#ffd020'; for (let k = -2; k <= 2; k++) { g.beginPath(); g.moveTo(-10, k * r.w / 6 - 10); g.lineTo(10, k * r.w / 6); g.lineTo(-10, k * r.w / 6 + 10); g.fill(); }
+      });
+      for (const m of T.muds) { g.fillStyle = '#5a3a1a'; g.beginPath(); g.ellipse(m.x, m.y, m.r, m.r * 0.75, 0.5, 0, TAU); g.fill(); g.fillStyle = '#7a5030'; g.beginPath(); g.ellipse(m.x - 8, m.y - 6, m.r * 0.5, m.r * 0.3, 0.5, 0, TAU); g.fill(); }
     }
     onAnyRoad(x, y, extra) {
       for (const p of this.c) if (Math.hypot(p[0] - x, p[1] - y) < this.w / 2 + extra) return true;
@@ -801,40 +874,13 @@
       const x0 = cx - vw / 2 / z - 60, x1 = cx + vw / 2 / z + 60, y0 = cy - vh / 2 / z - 60, y1 = cy + vh / 2 / z + 60;
       const vis = (x, y, m) => x > x0 - m && x < x1 + m && y > y0 - m && y < y1 + m;
       g.fillStyle = this.pattern; g.fillRect(x0, y0, x1 - x0, y1 - y0);
-      // pits
+      T.drawTiles(g, x0, y0, x1, y1);
+      // pit ripples (the pits themselves are in the tiles)
+      g.strokeStyle = 'rgba(255,255,255,0.25)'; g.lineWidth = 3;
       for (const p of T.pits) if (vis(p.x, p.y, p.r)) {
-        g.fillStyle = th.pitRim; g.beginPath(); g.arc(p.x, p.y, p.r + 10, 0, TAU); g.fill();
-        g.fillStyle = th.pit; g.beginPath(); g.arc(p.x, p.y, p.r, 0, TAU); g.fill();
-        g.strokeStyle = 'rgba(255,255,255,0.25)'; g.lineWidth = 3;
         for (let k = 0; k < 3; k++) { g.beginPath(); g.arc(p.x, p.y, p.r * (0.3 + 0.2 * k) + Math.sin(t * 2 + k) * 6, 0, TAU); g.stroke(); }
       }
-      g.lineJoin = 'round'; g.lineCap = 'round';
-      // shortcuts
-      for (const ct of T.cuts) {
-        g.strokeStyle = shade(th.dirt, -0.3); g.lineWidth = ct.w + 14; g.stroke(ct.path);
-        g.strokeStyle = th.dirt; g.lineWidth = ct.w; g.stroke(ct.path);
-      }
-      // main road with striped curbs
-      g.lineWidth = T.w + 26; g.strokeStyle = th.curb[0]; g.stroke(T.path);
-      g.setLineDash([34, 34]); g.strokeStyle = th.curb[1]; g.stroke(T.path); g.setLineDash([]);
-      g.lineWidth = T.w; g.strokeStyle = th.road; g.stroke(T.path);
-      if (th.planks) { g.setLineDash([4, 20]); g.lineWidth = T.w - 10; g.strokeStyle = 'rgba(0,0,0,0.15)'; g.stroke(T.path); g.setLineDash([]); }
-      g.lineWidth = 4; g.setLineDash([26, 26]); g.strokeStyle = 'rgba(255,255,255,0.35)'; g.stroke(T.path); g.setLineDash([]);
-      g.lineCap = 'butt';
-      // start line
-      { const [sx, sy] = T.c[0], [tx, ty] = T.tan[0];
-        g.save(); g.translate(sx, sy); g.rotate(Math.atan2(ty, tx));
-        for (let k = 0; k < 10; k++) for (let m = 0; m < 2; m++) { g.fillStyle = (k + m) % 2 ? '#fff' : '#111'; g.fillRect(-12 + m * 12, -T.w / 2 + k * T.w / 10, 12, T.w / 10); }
-        g.restore(); }
-      // track features
       const rectDraw = (r, fn) => { if (!vis(r.x, r.y, r.w)) return; g.save(); g.translate(r.x, r.y); g.rotate(Math.atan2(r.ty, r.tx)); fn(r); g.restore(); };
-      for (const ic of T.ices) if (vis(ic.x, ic.y, ic.r)) { g.fillStyle = 'rgba(200,240,255,0.45)'; g.beginPath(); g.arc(ic.x, ic.y, ic.r * 0.8, 0, TAU); g.fill(); }
-      for (const gp of T.gaps) rectDraw(gp, (r) => { g.fillStyle = th.pit; g.fillRect(-r.d / 2, -r.w / 2, r.d, r.w); g.fillStyle = th.pitRim; g.fillRect(-r.d / 2, -r.w / 2, 6, r.w); g.fillRect(r.d / 2 - 6, -r.w / 2, 6, r.w); });
-      for (const rp of T.ramps) rectDraw(rp, (r) => {
-        const gr = g.createLinearGradient(-r.d / 2, 0, r.d / 2, 0); gr.addColorStop(0, '#8a5a2a'); gr.addColorStop(1, '#e0b070');
-        g.fillStyle = gr; g.fillRect(-r.d / 2, -r.w / 2, r.d, r.w);
-        g.fillStyle = '#ffd020'; for (let k = -2; k <= 2; k++) { g.beginPath(); g.moveTo(-10, k * r.w / 6 - 10); g.lineTo(10, k * r.w / 6); g.lineTo(-10, k * r.w / 6 + 10); g.fill(); }
-      });
       for (const b of T.boosts) rectDraw(b, (r) => {
         g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(-r.d / 2, -r.w / 2, r.d, r.w);
         for (let k = 0; k < 3; k++) { g.fillStyle = (Math.floor(t * 8) - k) % 3 === 0 ? '#fff' : '#ff9020'; g.beginPath(); g.moveTo(-r.d / 2 + k * 22, -r.w / 2 + 6); g.lineTo(-r.d / 2 + k * 22 + 18, 0); g.lineTo(-r.d / 2 + k * 22, r.w / 2 - 6); g.lineTo(-r.d / 2 + k * 22 + 8, 0); g.fill(); }
@@ -869,13 +915,21 @@
       if (me && me.fogT > 0) { g.fillStyle = 'rgba(200,200,200,0.5)'; g.fillRect(vx, vy, vw, vh); }
     }
 
+    // A cog is pre-drawn once per size and then just copied (rotated)
     drawCog(g, x, y, r, a) {
-      g.save(); g.translate(x, y); g.rotate(a);
-      g.fillStyle = '#c0c8d0'; g.beginPath();
-      for (let i = 0; i < 16; i++) { const rr = i % 2 ? r : r * 1.3, an = i / 16 * TAU; g.lineTo(Math.cos(an) * rr, Math.sin(an) * rr); }
-      g.closePath(); g.fill(); g.strokeStyle = '#606870'; g.lineWidth = 2; g.stroke();
-      g.fillStyle = '#ffd020'; g.beginPath(); g.arc(0, 0, r * 0.45, 0, TAU); g.fill();
-      g.restore();
+      const key = Math.round(r * 2);
+      let cv = COG_SPRITES[key];
+      if (!cv) {
+        const rr = key / 2, R = Math.ceil(rr * 1.3 + 2), c = (cv = COG_SPRITES[key] = makeCanvas(R * 2, R * 2)).getContext('2d');
+        c.translate(R, R);
+        c.fillStyle = '#c0c8d0'; c.beginPath();
+        for (let i = 0; i < 16; i++) { const q = i % 2 ? rr : rr * 1.3, an = i / 16 * TAU; c.lineTo(Math.cos(an) * q, Math.sin(an) * q); }
+        c.closePath(); c.fill(); c.strokeStyle = '#606870'; c.lineWidth = 2; c.stroke();
+        c.fillStyle = '#ffd020'; c.beginPath(); c.arc(0, 0, rr * 0.45, 0, TAU); c.fill();
+      }
+      const R = cv.width / 2;
+      if (a) { g.save(); g.translate(x, y); g.rotate(a); g.drawImage(cv, -R, -R); g.restore(); }
+      else g.drawImage(cv, x - R, y - R);
     }
 
     drawProj(g, p) {
@@ -1032,12 +1086,14 @@
       if (c.drifting) text(g, c.driftT > 1.6 ? 'DRIFT ●●' : c.driftT > 0.8 ? 'DRIFT ●' : 'DRIFT', vw / 2, vh - 120, 24, c.driftT > 1.6 ? '#ff9020' : c.driftT > 0.8 ? '#40a0ff' : '#fff', 'center', { head: true });
       // minimap
       const T = this.trk, mm = T.mm, mx = vw - mm.w - pad, my = 50;
-      g.globalAlpha = 0.85;
-      g.save(); g.translate(mx, my); g.scale(mm.s, mm.s); g.translate(-T.bx0, -T.by0);
-      g.strokeStyle = 'rgba(255,255,255,0.8)'; g.lineWidth = 40; g.stroke(T.path);
-      for (const ct of T.cuts) { g.strokeStyle = 'rgba(255,220,150,0.6)'; g.lineWidth = 28; g.stroke(ct.path); }
-      for (const o of this.cars) { if (o.out) continue; g.fillStyle = o.human ? o.pcolor : o.def.c; g.beginPath(); g.arc(o.x, o.y, o === c ? 90 : 60, 0, TAU); g.fill(); }
-      g.restore(); g.globalAlpha = 1;
+      panel(g, mx - 8, my - 8, mm.w + 16, mm.h + 16, 'rgba(10,8,20,0.55)', false);
+      g.drawImage(mm.cv, mx, my);
+      for (const o of this.cars) {
+        if (o.out || o === c) continue;
+        g.fillStyle = o.human ? o.pcolor : o.def.c; g.beginPath(); g.arc(mx + (o.x - T.bx0) * mm.s, my + (o.y - T.by0) * mm.s, 4.5, 0, TAU); g.fill();
+      }
+      g.fillStyle = '#fff'; g.beginPath(); g.arc(mx + (c.x - T.bx0) * mm.s, my + (c.y - T.by0) * mm.s, 7, 0, TAU); g.fill();
+      g.fillStyle = c.pcolor; g.beginPath(); g.arc(mx + (c.x - T.bx0) * mm.s, my + (c.y - T.by0) * mm.s, 5, 0, TAU); g.fill();
       c.banner.draw(g, vw / 2, vh * 0.32);
       g.restore();
     }

@@ -6,7 +6,10 @@
 <title>MegaGames</title>
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; }
-  canvas { position: absolute; left: 0; top: 0; }
+  /* The canvas is always 1280x720 inside; CSS scales it to fit the screen with
+     black bars. (Sizing it from innerWidth broke on TVs: the WebView reported
+     the canvas's own width there, so it was never shrunk and got cut off.) */
+  canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
 </style>
 </head>
 <body>

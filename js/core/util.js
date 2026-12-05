@@ -37,19 +37,46 @@ const P_COLORS = ['#2ad4ff', '#ffb020', '#ff4f7b', '#7dff5a'];
 const P_NAMES = ['P1', 'P2', 'CPU', 'CPU'];
 
 // Text with an outline, the main way the games print things.
+// Outlined text is drawn once into a small image and reused (an LRU cache), as
+// stroking every glyph's outline each frame is slow on TV graphics chips.
+const TEXT_CACHE = new Map();
+const TEXT_CACHE_MAX = 400;
+let textScratch = null;
 function text(g, str, x, y, size, color, align, opts) {
   opts = opts || {};
-  g.font = `${opts.weight || 'bold'} ${size}px ${opts.font || (opts.head ? HEAD_FONT : BODY_FONT)}`;
-  g.textAlign = align || 'left';
-  g.textBaseline = opts.base || 'middle';
-  if (opts.outline !== false) {
-    g.lineJoin = 'round';
-    g.lineWidth = opts.lw || Math.max(2, size / 6);
-    g.strokeStyle = opts.stroke || 'rgba(0,0,0,0.85)';
-    g.strokeText(str, x, y);
+  str = String(str);
+  const font = `${opts.weight || 'bold'} ${size}px ${opts.font || (opts.head ? HEAD_FONT : BODY_FONT)}`;
+  align = align || 'left';
+  const base = opts.base || 'middle';
+  g.font = font; g.textAlign = align; g.textBaseline = base;
+  color = color || '#fff';
+  if (opts.outline === false || !str.trim()) { g.fillStyle = color; g.fillText(str, x, y); return; }
+  const lw = opts.lw || Math.max(2, size / 6), stroke = opts.stroke || 'rgba(0,0,0,0.85)';
+  // render at a higher resolution if this is drawn scaled up
+  const m = g.getTransform(), sc = Math.hypot(m.a, m.b), res = sc <= 1.05 ? 1 : sc <= 1.6 ? 1.5 : 2;
+  const key = font + '\u0001' + str + '\u0001' + color + '\u0001' + align + base + lw + stroke + res;
+  let e = TEXT_CACHE.get(key);
+  if (e) { TEXT_CACHE.delete(key); TEXT_CACHE.set(key, e); } else {
+    if (!textScratch) textScratch = makeCanvas(4, 4).getContext('2d');
+    const t = textScratch;
+    t.font = font; t.textAlign = align; t.textBaseline = base;
+    const mt = t.measureText(str), pad = Math.ceil(lw / 2) + 2;
+    const L = Math.ceil(mt.actualBoundingBoxLeft) + pad, R = Math.ceil(mt.actualBoundingBoxRight) + pad;
+    const A = Math.ceil(mt.actualBoundingBoxAscent) + pad, D = Math.ceil(mt.actualBoundingBoxDescent) + pad;
+    const cv = makeCanvas(Math.max(1, Math.ceil((L + R) * res)), Math.max(1, Math.ceil((A + D) * res)));
+    const c = cv.getContext('2d');
+    c.scale(res, res);
+    c.font = font; c.textAlign = align; c.textBaseline = base;
+    c.lineJoin = 'round'; c.lineWidth = lw; c.strokeStyle = stroke; c.strokeText(str, L, A);
+    c.fillStyle = color; c.fillText(str, L, A);
+    e = { cv, L, A, w: cv.width / res, h: cv.height / res };
+    TEXT_CACHE.set(key, e);
+    if (TEXT_CACHE.size > TEXT_CACHE_MAX) TEXT_CACHE.delete(TEXT_CACHE.keys().next().value);
   }
-  g.fillStyle = color || '#fff';
-  g.fillText(str, x, y);
+  let dx = x - e.L, dy = y - e.A;
+  // unscaled, unrotated: snap to whole pixels so the image stays crisp
+  if (m.a === 1 && m.b === 0 && m.c === 0 && m.d === 1) { dx = Math.round(dx + m.e) - m.e; dy = Math.round(dy + m.f) - m.f; }
+  g.drawImage(e.cv, dx, dy, e.w, e.h);
 }
 
 function rrect(g, x, y, w, h, r) {

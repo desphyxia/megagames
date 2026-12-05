@@ -304,39 +304,40 @@ const Hub = {
     if (this.fade > 0) { g.fillStyle = `rgba(0,0,0,${this.fade})`; g.fillRect(0, 0, W, H); }
   },
   drawBackdrop(g) {
-    const t = this.t;
-    const grad = g.createLinearGradient(0, 0, 0, H);
-    grad.addColorStop(0, '#120428'); grad.addColorStop(0.55, '#3a0b4f'); grad.addColorStop(1, '#090214');
-    g.fillStyle = grad; g.fillRect(0, 0, W, H);
-    // sun
-    const sy = 330;
-    const sg = g.createLinearGradient(0, sy - 170, 0, sy + 60);
-    sg.addColorStop(0, '#ffe25c'); sg.addColorStop(1, '#ff2d7a');
-    g.save();
-    g.beginPath(); g.arc(W / 2, sy, 170, Math.PI, 0); g.fillStyle = sg; g.globalAlpha = 0.85; g.fill();
-    g.globalAlpha = 1;
-    g.fillStyle = '#2a0840';
-    for (let i = 0; i < 7; i++) { const y = sy - 70 + i * 13; g.fillRect(W / 2 - 180, y, 360, 2 + i * 0.9); }
-    g.restore();
-    // grid floor
-    g.fillStyle = '#0d0220'; g.fillRect(0, sy, W, H - sy);
-    g.strokeStyle = 'rgba(255,60,200,0.55)'; g.lineWidth = 2;
+    const t = this.t, sy = 330;
+    // the static parts are painted once
+    if (!this.bg) {
+      const c = this.bg = makeCanvas(W, H), b = c.getContext('2d');
+      const grad = b.createLinearGradient(0, 0, 0, H);
+      grad.addColorStop(0, '#120428'); grad.addColorStop(0.55, '#3a0b4f'); grad.addColorStop(1, '#090214');
+      b.fillStyle = grad; b.fillRect(0, 0, W, H);
+      const sg = b.createLinearGradient(0, sy - 170, 0, sy + 60);
+      sg.addColorStop(0, '#ffe25c'); sg.addColorStop(1, '#ff2d7a');
+      b.beginPath(); b.arc(W / 2, sy, 170, Math.PI, 0); b.fillStyle = sg; b.globalAlpha = 0.85; b.fill();
+      b.globalAlpha = 1;
+      b.fillStyle = '#2a0840';
+      for (let i = 0; i < 7; i++) { const y = sy - 70 + i * 13; b.fillRect(W / 2 - 180, y, 360, 2 + i * 0.9); }
+      b.fillStyle = '#0d0220'; b.fillRect(0, sy, W, H - sy);
+      b.strokeStyle = 'rgba(255,60,200,0.55)'; b.lineWidth = 2; b.beginPath();
+      for (let i = -16; i <= 16; i++) { b.moveTo(W / 2 + i * 22, sy); b.lineTo(W / 2 + i * 160, H); }
+      b.stroke();
+    }
+    g.drawImage(this.bg, 0, 0);
+    // moving floor lines
+    g.fillStyle = 'rgba(255,60,200,0.55)';
     const off = (t * 0.6) % 1;
     for (let i = 0; i < 14; i++) {
       const z = (i + 1 - off), y = sy + 380 / z;
       if (y > H) continue;
       g.globalAlpha = clamp(1.5 - z / 10, 0, 1);
-      g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke();
-    }
-    g.globalAlpha = 1;
-    for (let i = -16; i <= 16; i++) {
-      g.beginPath(); g.moveTo(W / 2 + i * 22, sy); g.lineTo(W / 2 + i * 160, H); g.stroke();
+      g.fillRect(0, y - 1, W, 2);
     }
     // stars
+    g.fillStyle = '#fff';
     for (let i = 0; i < 70; i++) {
       const x = (i * 197.3) % W, y = (i * 83.7) % 300;
       g.globalAlpha = 0.4 + 0.6 * Math.abs(Math.sin(t * 1.3 + i));
-      g.fillStyle = '#fff'; g.fillRect(x, y, 2, 2);
+      g.fillRect(x, y, 2, 2);
     }
     g.globalAlpha = 1;
   },
@@ -369,11 +370,23 @@ const Hub = {
     }
   },
   drawTile(g, def, w, h, sel) {
-    g.save();
-    rrect(g, 0, 0, w, h, 14); g.clip();
-    g.fillStyle = def.color || '#333'; g.fillRect(0, 0, w, h);
-    try { def.icon && def.icon(g, w, h, this.t); } catch (e) { /* icon art is optional */ }
-    g.restore();
+    // The icon is drawn into its own small image, refreshed 20 times a second
+    // (tiles take turns), and copied: cheaper than re-drawing nine animated
+    // icons inside rounded clips every frame.
+    const tc = def._tiles || (def._tiles = {}), key = w + 'x' + h;
+    let e = tc[key];
+    if (!e) e = tc[key] = { cv: makeCanvas(w, h), t: -1 };
+    if (e.t < 0 || this.t - e.t > 0.05 || this.t < e.t) {
+      const c = e.cv.getContext('2d');
+      c.clearRect(0, 0, w, h);
+      c.save();
+      rrect(c, 0, 0, w, h, 14); c.clip();
+      c.fillStyle = def.color || '#333'; c.fillRect(0, 0, w, h);
+      try { def.icon && def.icon(c, w, h, this.t); } catch (err) { /* icon art is optional */ }
+      c.restore();
+      e.t = e.t < 0 ? this.t - Math.random() * 0.05 : this.t;
+    }
+    g.drawImage(e.cv, 0, 0);
     rrect(g, 0, 0, w, h, 14);
     g.lineWidth = sel ? 6 : 2;
     g.strokeStyle = sel ? '#fff' : 'rgba(255,255,255,0.35)';
@@ -390,9 +403,12 @@ const Hub = {
       g.save();
       const s = sel ? 1.06 + Math.sin(this.t * 5) * 0.01 : 1;
       g.translate(x + tw / 2, y + th / 2); g.scale(s, s); g.translate(-tw / 2, -th / 2);
-      if (sel) { g.shadowColor = def.accent || '#fff'; g.shadowBlur = 30; }
+      if (sel) { // soft glow (a few wide strokes; a shadow blur is slow on TVs)
+        g.strokeStyle = def.accent || '#fff';
+        for (let k = 0; k < 3; k++) { g.globalAlpha = 0.12; g.lineWidth = 10 + k * 10; rrect(g, 0, 0, tw, th, 14); g.stroke(); }
+        g.globalAlpha = 1;
+      }
       this.drawTile(g, def, tw, th, sel);
-      g.shadowBlur = 0;
       g.fillStyle = 'rgba(0,0,0,0.55)'; g.fillRect(3, th - 44, tw - 6, 41);
       text(g, def.title, 14, th - 23, 24, '#fff', 'left', { head: true });
       text(g, def.players || '1-2P', tw - 12, th - 23, 18, def.accent || '#ffe25c', 'right');
@@ -526,13 +542,6 @@ const Hub = {
 
 // ---------- main loop ----------
 let canvas, ctx2d;
-function resize() {
-  const s = Math.min(innerWidth / W, innerHeight / H);
-  const cw = Math.floor(W * s), ch = Math.floor(H * s);
-  canvas.style.width = cw + 'px'; canvas.style.height = ch + 'px';
-  canvas.style.left = Math.floor((innerWidth - cw) / 2) + 'px';
-  canvas.style.top = Math.floor((innerHeight - ch) / 2) + 'px';
-}
 const STEP = 1 / 60;
 let lastT = 0, acc = 0;
 function frame(now) {
@@ -541,12 +550,14 @@ function frame(now) {
   if (dt > 0.25) dt = 0.25;
   acc += dt;
   let n = 0;
-  while (acc >= STEP && n < 4) {
+  // Catch up in fixed steps, so the games keep real time even if the screen
+  // draws slower than 60 fps (down to 7.5 fps).
+  while (acc >= STEP && n < 8) {
     Input.poll(STEP);
     Hub.update(STEP);
     acc -= STEP; n++;
   }
-  if (n === 4) acc = 0;
+  if (n === 8) acc = 0;
   ctx2d.setTransform(1, 0, 0, 1, 0, 0);
   ctx2d.imageSmoothingEnabled = true;
   Hub.draw(ctx2d);
@@ -557,8 +568,6 @@ function boot() {
   canvas.width = W; canvas.height = H;
   ctx2d = canvas.getContext('2d', { alpha: false });
   Input.init();
-  addEventListener('resize', resize);
-  resize();
   Music.play(HUB_SONG);
   // Debug/test hook: ?play=<id> starts a game straight away
   const q = new URLSearchParams(location.search);

@@ -225,7 +225,7 @@
         const w = 520 * p * v, h = 2200 * p * v;
         g.fillStyle = '#151532'; g.fillRect(X - w / 2, Y - h, w, h);
         g.fillStyle = 'rgba(0,229,255,0.7)';
-        if (w > 12) for (let yy = 0.1; yy < 0.95; yy += 0.12) for (let xx = 0.15; xx < 0.9; xx += 0.25) if ((yy * 37 + xx * 11 + v * 5) % 1 > 0.45) g.fillRect(X - w / 2 + xx * w, Y - h + yy * h, w * 0.12, h * 0.04);
+        if (w > 36) for (let yy = 0.1; yy < 0.95; yy += 0.12) for (let xx = 0.15; xx < 0.9; xx += 0.25) if ((yy * 37 + xx * 11 + v * 5) % 1 > 0.45) g.fillRect(X - w / 2 + xx * w, Y - h + yy * h, w * 0.12, h * 0.04);
         g.fillStyle = '#ff2bd6'; g.fillRect(X - w / 2, Y - h, w, Math.max(1, h * 0.015));
         break;
       }
@@ -961,14 +961,15 @@
         const s = segs[(bi + n) % N];
         const z1 = n * SEG - baseP * SEG, z2 = z1 + SEG;
         const o1 = x, o2 = x + dx; x += dx; dx += s.curve * CURVE;
-        const q = { s, n, z1, o1, o2, vis: false };
+        const q = { s, n, z1, o1, o2, vis: false, clip: maxy };
         pr.push(q);
         if (z1 <= 20) continue;
         const p1 = DEPTH * S / z1, p2 = DEPTH * S / z2;
         q.p1 = p1; q.p2 = p2;
         q.X1 = vw / 2 + p1 * (o1 - camX); q.Y1 = hy - p1 * (s.y1 - camY); q.W1 = p1 * RW;
         q.X2 = vw / 2 + p2 * (o2 - camX); q.Y2 = hy - p2 * (s.y2 - camY); q.W2 = p2 * RW;
-        if (q.Y2 < q.Y1 && q.Y2 < maxy) { q.vis = true; maxy = q.Y2; }
+        // only the band not hidden by nearer road is drawn, so bands never overlap
+        if (q.Y2 < q.Y1 && q.Y2 < maxy) { q.vis = true; q.bot = Math.min(q.Y1, maxy); maxy = q.Y2; }
       }
       // buckets of things standing on the track
       const bucket = new Array(DRAW);
@@ -1035,12 +1036,17 @@
         g.globalAlpha = Math.min(1, pt.life / pt.max * 1.5); g.fillStyle = pt.c;
         const r = Math.max(1, pt.sz * p); g.fillRect(X - r / 2, Y - r / 2, r, r); g.globalAlpha = 1;
       });
-      // paint back to front
+      // road first (batched by colour), then things on the track back to front,
+      // each clipped where nearer road (a crest) would have covered it
       const zone = this.mode === 'Zone' ? `hsl(${(this.zone * 40) % 360},100%,60%)` : null;
+      this.paintRoad(g, pr, th, vw, zone);
       for (let n = DRAW - 1; n >= 0; n--) {
-        const q = pr[n];
-        if (q.vis) this.drawSeg(g, q, th, vw, zone);
-        if (q.p1) {
+        const q = pr[n], b = bucket[n];
+        const spr = q.p1 && (q.s.spr.length || q.s.arch);
+        if (!spr && !b) continue;
+        const cut = q.p1 && q.Y1 > q.clip + 1;
+        if (cut) { if (q.clip <= 0) continue; g.save(); g.beginPath(); g.rect(-100, -100, vw + 200, q.clip + 100); g.clip(); }
+        if (spr) {
           for (const sp of q.s.spr) {
             const X = q.X1 + sp.x * q.W1;
             if (X < -q.W1 * 2 || X > vw + q.W1 * 2) continue;
@@ -1048,8 +1054,8 @@
           }
           if (q.s.arch) drawSprite(g, 'arch', q.X1, q.Y1, q.p1, q.s.tunnel ? 1 : 0, this.time, q.W1);
         }
-        const b = bucket[n];
         if (b) { b.sort((a, c) => c.d - a.d); for (const it of b) it.fn(); }
+        if (cut) g.restore();
       }
       if (ship.dead) { g.fillStyle = 'rgba(255,40,20,0.25)'; g.fillRect(0, 0, vw, vh); }
       if (ship.hitT > 0) { g.fillStyle = `rgba(255,0,0,${ship.hitT * 0.6})`; g.fillRect(0, 0, vw, vh); }
@@ -1063,37 +1069,69 @@
       g.restore();
     }
 
-    drawSeg(g, q, th, vw, zone) {
-      const { s, n, X1, Y1, W1, X2, Y2, W2 } = q;
-      const alt = Math.floor(s.i / 4) % 2;
-      g.fillStyle = s.tunnel ? shade(th.ground[alt], -0.5) : th.ground[alt];
-      g.fillRect(0, Y2, vw, Y1 - Y2 + 1);
-      if (th.grid && alt && n < 90) { g.fillStyle = 'rgba(160,80,255,0.35)'; g.fillRect(0, Y2, vw, Math.max(1, (Y1 - Y2) * 0.15)); }
-      const quad = (xa, wa, xb, wb, c) => {
-        g.fillStyle = c; g.beginPath();
-        g.moveTo(X1 + xa * W1, Y1); g.lineTo(X1 + wa * W1, Y1); g.lineTo(X2 + wb * W2, Y2); g.lineTo(X2 + xb * W2, Y2); g.closePath(); g.fill();
+    // The visible road bands never overlap, so every quad of one colour goes in
+    // one path and one fill (a few dozen draws instead of ~700 per view).
+    paintRoad(g, pr, th, vw, zone) {
+      if (!th.groundT) th.groundT = th.ground.map((c) => shade(c, -0.5));
+      const layers = new Map(), decals = [], fog = [], grid = [];
+      let q;
+      const add = (c, xa, wa, xb, wb) => {
+        const { X1, Y1, W1, X2, Y2, W2, bot } = q;
+        let ax = X1 + xa * W1, bx = X1 + wa * W1, y = Y1;
+        const cx = X2 + wb * W2, dx = X2 + xb * W2;
+        if (bot < Y1) { const t = (Y1 - bot) / (Y1 - Y2); ax += (dx - ax) * t; bx += (cx - bx) * t; y = bot; }
+        let L = layers.get(c); if (!L) layers.set(c, (L = []));
+        L.push(ax, y, bx, y, cx, Y2, dx, Y2);
       };
-      const rc = zone || th.rumble[alt];
-      quad(-1.1, -1, -1.1, -1, rc); quad(1, 1.1, 1, 1.1, rc);
-      quad(-1, 1, -1, 1, th.road[alt]);
-      if (s.pit) quad(-1, -0.6, -1, -0.6, alt ? 'rgba(60,255,140,0.45)' : 'rgba(60,255,140,0.25)');
-      if (alt && n < 80) { quad(-0.35, -0.33, -0.35, -0.33, th.lane); quad(0.33, 0.35, 0.33, 0.35, th.lane); }
-      if (s.i < 2) for (let k = 0; k < 8; k++) quad(-1 + k / 4, -1 + (k + 1) / 4, -1 + k / 4, -1 + (k + 1) / 4, (k + s.i) % 2 ? '#fff' : '#111');
-      for (const p of s.pads) {
-        const pulse = 0.6 + 0.4 * Math.sin(this.time * 12 - s.i);
+      let gc = null, gTop = 0, gBot = 0, fl = -1, fTop = 0, fBot = 0;
+      for (let n = 0; n < pr.length; n++) {
+        q = pr[n];
+        if (!q.vis) continue;
+        const s = q.s, alt = Math.floor(s.i / 4) % 2;
+        // ground: merge neighbouring bands of the same colour into one rect
+        const c = s.tunnel ? th.groundT[alt] : th.ground[alt];
+        if (c === gc && Math.abs(gTop - q.bot) < 1.5) gTop = q.Y2;
+        else { if (gc) { g.fillStyle = gc; g.fillRect(0, gTop, vw, gBot - gTop + 1); } gc = c; gTop = q.Y2; gBot = q.bot; }
+        if (th.grid && alt && n < 90) grid.push(q.Y2, Math.max(1, (q.bot - q.Y2) * 0.15));
+        const rc = zone || th.rumble[alt];
+        add(rc, -1.1, -1, -1.1, -1); add(rc, 1, 1.1, 1, 1.1);
+        add(th.road[alt], -1, 1, -1, 1);
+        if (s.pit) add(alt ? 'rgba(60,255,140,0.45)' : 'rgba(60,255,140,0.25)', -1, -0.6, -1, -0.6);
+        if (alt && n < 80) { add(th.lane, -0.35, -0.33, -0.35, -0.33); add(th.lane, 0.33, 0.35, 0.33, 0.35); }
+        if (s.i < 2) for (let k = 0; k < 8; k++) add((k + s.i) % 2 ? '#fff' : '#111', -1 + k / 4, -1 + (k + 1) / 4, -1 + k / 4, -1 + (k + 1) / 4);
+        for (const p of s.pads) {
+          const pulse = Math.round((0.6 + 0.4 * Math.sin(this.time * 12 - s.i)) * 10) / 10;
+          add(p.t === 'S' ? `rgba(0,230,255,${pulse})` : `rgba(255,150,20,${pulse})`, p.x - 0.13, p.x + 0.13, p.x - 0.13, p.x + 0.13);
+          if (q.bot >= q.Y1 - 0.5) decals.push(q, p);
+        }
+        // distance fog, in a few steps so neighbouring bands merge
+        if (n > DRAW * 0.4) {
+          const lv = Math.round(Math.pow((n / DRAW - 0.4) / 0.6, 1.2) * 8) / 8;
+          if (lv === fl && Math.abs(fTop - q.bot) < 1.5) fTop = q.Y2;
+          else { if (fl > 0) fog.push(fl, fTop, fBot); fl = lv; fTop = q.Y2; fBot = q.bot; }
+        }
+      }
+      if (gc) { g.fillStyle = gc; g.fillRect(0, gTop, vw, gBot - gTop + 1); }
+      if (fl > 0) fog.push(fl, fTop, fBot);
+      if (grid.length) { g.fillStyle = 'rgba(160,80,255,0.35)'; for (let i = 0; i < grid.length; i += 2) g.fillRect(0, grid[i], vw, grid[i + 1]); }
+      for (const [c, L] of layers) {
+        g.fillStyle = c; g.beginPath();
+        for (let i = 0; i < L.length; i += 8) { g.moveTo(L[i], L[i + 1]); g.lineTo(L[i + 2], L[i + 3]); g.lineTo(L[i + 4], L[i + 5]); g.lineTo(L[i + 6], L[i + 7]); g.closePath(); }
+        g.fill();
+      }
+      for (let i = 0; i < decals.length; i += 2) {
+        const { X1, Y1, W1, X2, Y2, W2 } = decals[i], p = decals[i + 1];
         if (p.t === 'S') {
-          quad(p.x - 0.13, p.x + 0.13, p.x - 0.13, p.x + 0.13, `rgba(0,230,255,${pulse})`);
           g.strokeStyle = '#003040'; g.lineWidth = Math.max(1, W1 * 0.02); g.beginPath();
           g.moveTo(X1 + (p.x - 0.09) * W1, Y1); g.lineTo(X2 + p.x * W2, Y2); g.lineTo(X1 + (p.x + 0.09) * W1, Y1); g.stroke();
         } else {
-          quad(p.x - 0.13, p.x + 0.13, p.x - 0.13, p.x + 0.13, `rgba(255,150,20,${pulse})`);
           const cx = (X1 + X2) / 2 + p.x * (W1 + W2) / 2, cy = (Y1 + Y2) / 2, r = (W1 + W2) / 2 * 0.06;
           g.fillStyle = '#ffee60'; g.beginPath(); g.moveTo(cx, cy - r * 0.6); g.lineTo(cx + r, cy); g.lineTo(cx, cy + r * 0.6); g.lineTo(cx - r, cy); g.fill();
         }
       }
-      if (n > DRAW * 0.4) {
-        g.globalAlpha = Math.pow((n / DRAW - 0.4) / 0.6, 1.2);
-        g.fillStyle = th.fog; g.fillRect(0, Y2, vw, Y1 - Y2 + 1);
+      if (fog.length) {
+        g.fillStyle = th.fog;
+        for (let i = 0; i < fog.length; i += 3) { g.globalAlpha = fog[i]; g.fillRect(0, fog[i + 1], vw, fog[i + 2] - fog[i + 1] + 1); }
         g.globalAlpha = 1;
       }
     }
