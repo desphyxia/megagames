@@ -117,6 +117,10 @@ const Hub = {
       players, humans: players.length, opts: Object.assign({}, this.opts),
       rumble: (i, s, w, ms) => { const p = players[i]; if (p && p.dev) p.dev.rumble(s, w || s, ms || 150); },
       over: (res) => { this.result = Object.assign({ t: 0 }, res); this.resultSel = 0; },
+      // A 3D game shows its WebGL canvas directly, under a transparent 2D
+      // layer for its HUD and the hub's menus: no per-frame copy of the 3D
+      // image into the 2D canvas (that copy can stall a TV's GPU).
+      showLayer: (cv) => showLayer(cv),
       exit: () => this.quitGame(),
       restart: () => this.startGame(def),
     };
@@ -139,6 +143,7 @@ const Hub = {
   endGame() {
     if (this.game && this.game.destroy) { try { this.game.destroy(); } catch (e) { console.error(e); } }
     this.game = null;
+    showLayer(null);
   },
   quitGame() {
     this.endGame();
@@ -631,7 +636,26 @@ const Hub = {
 };
 
 // ---------- main loop ----------
-let canvas, ctx2d;
+let canvas, ctx2d, hudCanvas = null, hudCtx = null, layerCv = null;
+function showLayer(cv) {
+  if (cv === layerCv) return;
+  if (layerCv && layerCv.parentNode) layerCv.parentNode.removeChild(layerCv);
+  layerCv = cv || null;
+  if (layerCv) {
+    if (!hudCanvas) {
+      hudCanvas = document.createElement('canvas');
+      hudCanvas.width = W; hudCanvas.height = H;
+      hudCtx = hudCanvas.getContext('2d');
+      document.body.appendChild(hudCanvas);
+    }
+    document.body.insertBefore(layerCv, hudCanvas);
+    hudCanvas.style.display = 'block';
+    canvas.style.display = 'none';
+  } else if (hudCanvas) {
+    hudCanvas.style.display = 'none';
+    canvas.style.display = 'block';
+  }
+}
 const STEP = 1 / 60;
 let lastT = 0, acc = 0;
 function frame(now) {
@@ -648,9 +672,11 @@ function frame(now) {
     acc -= STEP; n++;
   }
   if (n === 8) acc = 0;
-  ctx2d.setTransform(1, 0, 0, 1, 0, 0);
-  ctx2d.imageSmoothingEnabled = true;
-  Hub.draw(ctx2d);
+  const g = layerCv ? hudCtx : ctx2d;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  if (layerCv) g.clearRect(0, 0, W, H);
+  g.imageSmoothingEnabled = true;
+  Hub.draw(g);
   requestAnimationFrame(frame);
 }
 function boot() {
